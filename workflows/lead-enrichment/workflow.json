@@ -1,0 +1,382 @@
+{
+  "name": "AI Lead Enrichment Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-enrichment",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook - Lead Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "lead-enrichment-webhook"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.body.email}}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{$json.body.company}}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "validate-input",
+      "name": "Validate Required Fields",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.hunter.io/v2/email-verifier",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hunterApi",
+        "options": {},
+        "queryParametersJson": "={\"email\": \"{{$json.body.email}}\"}"
+      },
+      "id": "verify-email",
+      "name": "Verify Email - Hunter.io",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://company.clearbit.com/v2/companies/find",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "clearbitApi",
+        "options": {
+          "timeout": 10000
+        },
+        "queryParametersJson": "={\"domain\": \"{{$json.body.email.split('@')[1]}}\"}"
+      },
+      "id": "enrich-company",
+      "name": "Enrich Company - Clearbit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine data from previous nodes\nconst leadData = $input.first().json.body;\nconst emailVerification = $('Verify Email - Hunter.io').first().json;\nconst companyData = $('Enrich Company - Clearbit').first().json;\n\n// Build enriched lead object\nconst enrichedLead = {\n  // Original data\n  name: leadData.name,\n  email: leadData.email,\n  company: leadData.company,\n  job_title: leadData.job_title || 'Unknown',\n  message: leadData.message || '',\n  source: leadData.source || 'direct',\n  \n  // Email verification\n  email_valid: emailVerification.data?.result === 'deliverable',\n  email_score: emailVerification.data?.score || 0,\n  \n  // Company enrichment\n  company_name: companyData.name || leadData.company,\n  industry: companyData.category?.industry || 'Unknown',\n  employee_count: companyData.metrics?.employees || 0,\n  annual_revenue: companyData.metrics?.estimatedAnnualRevenue || 'Unknown',\n  company_domain: companyData.domain || '',\n  company_description: companyData.description || '',\n  tech_stack: companyData.tech || [],\n  linkedin_url: companyData.linkedin?.handle || '',\n  \n  // Metadata\n  enriched_at: new Date().toISOString(),\n  workflow_version: '1.0'\n};\n\nreturn { json: enrichedLead };"
+      },
+      "id": "combine-data",
+      "name": "Combine Enrichment Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a B2B lead qualification expert. Analyze this lead and provide a score (0-100).\n\nLEAD DATA:\n- Company: {{$json.company_name}}\n- Industry: {{$json.industry}}\n- Company Size: {{$json.employee_count}} employees\n- Revenue: {{$json.annual_revenue}}\n- Lead Role: {{$json.job_title}}\n- Message: {{$json.message}}\n- Email Valid: {{$json.email_valid}}\n\nIDEAL CUSTOMER PROFILE:\n- Industry: SaaS, Technology, Professional Services, Manufacturing\n- Company Size: 50-500 employees\n- Revenue: $5M-$50M annually\n- Decision Maker: C-level, VP, Director, Manager\n\nSCORING CRITERIA:\n1. Company Fit (0-40 points)\n   - Industry match with ICP\n   - Size within target range\n   - Revenue indicators present\n\n2. Lead Quality (0-30 points)\n   - Decision-making authority level\n   - Budget control signals\n   - Timeline urgency indicators\n\n3. Intent Signals (0-30 points)\n   - Message specificity and detail\n   - Problem awareness demonstrated\n   - Solution evaluation stage\n\nRespond ONLY with valid JSON in this exact format:\n{\n  \"score\": <number 0-100>,\n  \"reasoning\": \"<2-3 sentence explanation>\",\n  \"key_signals\": [\"signal1\", \"signal2\", \"signal3\"],\n  \"recommended_action\": \"<immediate_contact|sales_email|nurture_campaign|disqualify>\",\n  \"personalization_angle\": \"<1-2 sentence suggestion for outreach>\"\n}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 500
+        },
+        "jsonOutput": true
+      },
+      "id": "ai-scoring",
+      "name": "AI Lead Scoring - GPT-4",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.3,
+      "position": [1050, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-creds",
+          "name": "OpenAI Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine lead data with AI scoring\nconst leadData = $('Combine Enrichment Data').first().json;\nconst aiScoring = $input.first().json;\n\n// Parse AI response if it's a string\nlet scoringData;\ntry {\n  scoringData = typeof aiScoring === 'string' ? JSON.parse(aiScoring) : aiScoring;\n} catch (e) {\n  // Fallback if AI response is malformed\n  scoringData = {\n    score: 50,\n    reasoning: 'AI parsing error - manual review required',\n    key_signals: ['parsing_error'],\n    recommended_action: 'nurture_campaign',\n    personalization_angle: 'Generic outreach recommended'\n  };\n}\n\n// Calculate priority tier\nlet priority;\nif (scoringData.score >= 80) priority = 'HOT';\nelse if (scoringData.score >= 60) priority = 'WARM';\nelse if (scoringData.score >= 40) priority = 'COOL';\nelse priority = 'COLD';\n\n// Build final lead record\nconst finalLead = {\n  ...leadData,\n  ai_score: scoringData.score,\n  ai_reasoning: scoringData.reasoning,\n  key_signals: scoringData.key_signals,\n  recommended_action: scoringData.recommended_action,\n  personalization_angle: scoringData.personalization_angle,\n  priority: priority,\n  processed_at: new Date().toISOString()\n};\n\nreturn { json: finalLead };"
+      },
+      "id": "merge-scoring",
+      "name": "Merge AI Scoring Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{$json.ai_score}}",
+              "operation": "largerEqual",
+              "value2": 70
+            }
+          ]
+        }
+      },
+      "id": "route-by-score",
+      "name": "Route by Lead Score",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1450, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.SLACK_WEBHOOK_URL}}",
+        "method": "POST",
+        "bodyParametersJson": "={\n  \"text\": \"🔥 Hot Lead Alert!\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": {\n        \"type\": \"plain_text\",\n        \"text\": \"🔥 High-Priority Lead (Score: {{$json.ai_score}})\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        {\"type\": \"mrkdwn\", \"text\": \"*Name:*\\n{{$json.name}}\"},\n        {\"type\": \"mrkdwn\", \"text\": \"*Company:*\\n{{$json.company_name}}\"},\n        {\"type\": \"mrkdwn\", \"text\": \"*Title:*\\n{{$json.job_title}}\"},\n        {\"type\": \"mrkdwn\", \"text\": \"*Industry:*\\n{{$json.industry}}\"},\n        {\"type\": \"mrkdwn\", \"text\": \"*Size:*\\n{{$json.employee_count}} employees\"},\n        {\"type\": \"mrkdwn\", \"text\": \"*Email:*\\n{{$json.email}}\"}\n      ]\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*AI Analysis:*\\n{{$json.ai_reasoning}}\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Key Signals:*\\n• {{$json.key_signals.join('\\n• ')}}\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"text\": {\n        \"type\": \"mrkdwn\",\n        \"text\": \"*Recommended Approach:*\\n{{$json.personalization_angle}}\"\n      }\n    },\n    {\n      \"type\": \"actions\",\n      \"elements\": [\n        {\n          \"type\": \"button\",\n          \"text\": {\"type\": \"plain_text\", \"text\": \"View in CRM\"},\n          \"url\": \"https://crm.example.com/leads/{{$json.email}}\",\n          \"style\": \"primary\"\n        }\n      ]\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "notify-hot-lead",
+      "name": "Notify Sales - Hot Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1650, 200]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "enriched_leads",
+        "dataMode": "autoMapInputData",
+        "options": {}
+      },
+      "id": "save-to-db",
+      "name": "Save to Database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.4,
+      "position": [1650, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-creds",
+          "name": "PostgreSQL Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.airtable.com/v0/{{$env.AIRTABLE_BASE_ID}}/Nurture_Leads",
+        "method": "POST",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "airtableApi",
+        "bodyParametersJson": "={\n  \"fields\": {\n    \"Name\": \"{{$json.name}}\",\n    \"Email\": \"{{$json.email}}\",\n    \"Company\": \"{{$json.company_name}}\",\n    \"Score\": {{$json.ai_score}},\n    \"Status\": \"Nurture\",\n    \"Added\": \"{{$json.processed_at}}\"\n  }\n}",
+        "options": {}
+      },
+      "id": "add-to-nurture",
+      "name": "Add to Nurture Campaign",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1650, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": true,\n  \"message\": \"Lead processed successfully\",\n  \"lead_score\": {{$json.ai_score}},\n  \"priority\": \"{{$json.priority}}\"\n}",
+        "options": {}
+      },
+      "id": "webhook-response",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1850, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"success\": false,\n  \"error\": \"Missing required fields\",\n  \"required\": [\"email\", \"company\", \"name\"]\n}",
+        "responseCode": 400,
+        "options": {}
+      },
+      "id": "error-response",
+      "name": "Error Response - Missing Data",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [450, 450]
+    }
+  ],
+  "connections": {
+    "Webhook - Lead Intake": {
+      "main": [
+        [
+          {
+            "node": "Validate Required Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Required Fields": {
+      "main": [
+        [
+          {
+            "node": "Verify Email - Hunter.io",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Enrich Company - Clearbit",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Response - Missing Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Email - Hunter.io": {
+      "main": [
+        [
+          {
+            "node": "Combine Enrichment Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Company - Clearbit": {
+      "main": [
+        [
+          {
+            "node": "Combine Enrichment Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Enrichment Data": {
+      "main": [
+        [
+          {
+            "node": "AI Lead Scoring - GPT-4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Lead Scoring - GPT-4": {
+      "main": [
+        [
+          {
+            "node": "Merge AI Scoring Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge AI Scoring Results": {
+      "main": [
+        [
+          {
+            "node": "Route by Lead Score",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Lead Score": {
+      "main": [
+        [
+          {
+            "node": "Notify Sales - Hot Lead",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save to Database",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Add to Nurture Campaign",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Save to Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sales - Hot Lead": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Database": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add to Nurture Campaign": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "AI",
+      "id": "ai-workflows"
+    },
+    {
+      "name": "Sales",
+      "id": "sales-automation"
+    },
+    {
+      "name": "Production",
+      "id": "production-ready"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2025-01-15T10:30:00.000Z",
+  "versionId": "workflow-v1.0"
+}

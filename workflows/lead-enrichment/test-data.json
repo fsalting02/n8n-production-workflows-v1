@@ -1,0 +1,215 @@
+{
+  "test_leads": [
+    {
+      "name": "Sarah Chen",
+      "email": "sarah.chen@techstartup.com",
+      "company": "TechStartup Inc",
+      "job_title": "VP of Engineering",
+      "message": "We're looking for automation solutions to scale our operations. Currently processing 1000+ support tickets manually per week. Need to reduce response time by 50%.",
+      "source": "website_form",
+      "expected_score_range": "80-95",
+      "notes": "High-quality lead - clear problem, budget authority, specific pain point"
+    },
+    {
+      "name": "John Smith",
+      "email": "john@example.com",
+      "company": "Generic Corp",
+      "job_title": "Marketing Intern",
+      "message": "Just browsing your website. Looks interesting!",
+      "source": "cold_outreach",
+      "expected_score_range": "15-30",
+      "notes": "Low-quality lead - no authority, vague interest, junior role"
+    },
+    {
+      "name": "Maria Rodriguez",
+      "email": "maria.rodriguez@enterprise.com",
+      "company": "Enterprise Solutions LLC",
+      "job_title": "Director of IT Operations",
+      "message": "Our current workflow system can't handle our growth. 250 employees, need to implement automation in Q1. Budget approved for $50k-$100k solution. Available for demo next week.",
+      "source": "referral",
+      "expected_score_range": "85-100",
+      "notes": "Perfect lead - budget confirmed, timeline, decision maker, specific requirements"
+    },
+    {
+      "name": "David Park",
+      "email": "david@smallbiz.local",
+      "company": "Small Business Consulting",
+      "job_title": "Owner",
+      "message": "Heard about n8n from a friend. What does it cost?",
+      "source": "word_of_mouth",
+      "expected_score_range": "40-60",
+      "notes": "Medium lead - owner (good authority) but company size unclear, generic inquiry"
+    },
+    {
+      "name": "invalid-email-test",
+      "email": "notanemail@fakefakedomain99999.xyz",
+      "company": "Test Company",
+      "job_title": "QA Tester",
+      "message": "Testing email validation",
+      "source": "test",
+      "expected_score_range": "0-10",
+      "notes": "Should fail email verification - use to test error handling"
+    }
+  ],
+  "webhook_test_payloads": {
+    "minimal_valid": {
+      "name": "Test User",
+      "email": "test@example.com",
+      "company": "Test Corp"
+    },
+    "complete_high_quality": {
+      "name": "Sarah Chen",
+      "email": "sarah.chen@techstartup.com",
+      "company": "TechStartup Inc",
+      "job_title": "VP of Engineering",
+      "message": "We need automation for 1000+ weekly support tickets. Budget approved, need demo ASAP.",
+      "phone": "+1-555-0123",
+      "company_website": "https://techstartup.com",
+      "source": "website_form",
+      "utm_campaign": "summer-automation",
+      "referrer": "google-search"
+    },
+    "missing_required_field": {
+      "name": "Incomplete Lead",
+      "company": "No Email Corp"
+    },
+    "spam_test": {
+      "name": "Buy Cheap Watches",
+      "email": "spam@spammy-domain.ru",
+      "company": "Spam Inc",
+      "message": "Click here for amazing deals! www.sketchy-site.com Buy now!"
+    }
+  },
+  "curl_commands": {
+    "basic_test": "curl -X POST https://your-n8n-instance.com/webhook/lead-enrichment \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\":\"Test User\",\"email\":\"test@example.com\",\"company\":\"Test Corp\"}'",
+    
+    "high_quality_lead": "curl -X POST https://your-n8n-instance.com/webhook/lead-enrichment \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\":\"Sarah Chen\",\"email\":\"sarah.chen@techstartup.com\",\"company\":\"TechStartup Inc\",\"job_title\":\"VP of Engineering\",\"message\":\"Need automation for support tickets. Budget approved.\"}'",
+    
+    "with_auth_header": "curl -X POST https://your-n8n-instance.com/webhook/lead-enrichment \\\n  -H \"Content-Type: application/json\" \\\n  -H \"X-Webhook-Secret: your-secret-key\" \\\n  -d @test-lead.json"
+  },
+  "expected_api_responses": {
+    "hunter_io_valid": {
+      "data": {
+        "status": "valid",
+        "result": "deliverable",
+        "score": 95,
+        "email": "sarah.chen@techstartup.com",
+        "regexp": true,
+        "gibberish": false,
+        "disposable": false,
+        "webmail": false,
+        "mx_records": true,
+        "smtp_server": true,
+        "smtp_check": true,
+        "accept_all": false,
+        "block": false
+      }
+    },
+    "hunter_io_invalid": {
+      "data": {
+        "status": "invalid",
+        "result": "undeliverable",
+        "score": 0,
+        "email": "notreal@fakefakedomain99999.xyz",
+        "mx_records": false
+      }
+    },
+    "clearbit_enrichment": {
+      "name": "TechStartup Inc",
+      "domain": "techstartup.com",
+      "category": {
+        "sector": "Information Technology",
+        "industryGroup": "Software & Services",
+        "industry": "Application Software",
+        "subIndustry": "Enterprise Software"
+      },
+      "metrics": {
+        "employees": 250,
+        "employeesRange": "100-250",
+        "marketCap": null,
+        "raised": 15000000,
+        "annualRevenue": 25000000,
+        "estimatedAnnualRevenue": "$10M-$50M"
+      },
+      "tech": ["aws", "docker", "kubernetes", "postgresql", "react"],
+      "linkedin": {
+        "handle": "company/techstartup-inc"
+      }
+    },
+    "openai_scoring": {
+      "score": 88,
+      "reasoning": "Strong lead with clear decision-making authority (VP level), specific pain point (1000+ manual tickets), and immediate need. Company size and industry align with ICP. Budget signals present.",
+      "key_signals": [
+        "VP-level authority (40/40 company fit)",
+        "Specific, quantifiable problem (1000+ tickets/week)",
+        "Urgency indicated ('need demo ASAP')",
+        "Budget approval mentioned"
+      ],
+      "recommended_action": "immediate_contact",
+      "personalization_angle": "Lead with case study showing 75% reduction in support ticket response time for similar-sized tech companies. Offer technical demo focusing on ticket routing and AI-powered responses."
+    }
+  },
+  "load_testing": {
+    "description": "Test workflow under realistic load",
+    "scenarios": [
+      {
+        "name": "Low Traffic",
+        "leads_per_hour": 10,
+        "duration_hours": 1,
+        "expected_success_rate": "100%"
+      },
+      {
+        "name": "Normal Traffic",
+        "leads_per_hour": 50,
+        "duration_hours": 8,
+        "expected_success_rate": ">99%"
+      },
+      {
+        "name": "Peak Traffic",
+        "leads_per_hour": 100,
+        "duration_hours": 2,
+        "expected_success_rate": ">98%",
+        "notes": "May hit rate limits, queue should handle"
+      },
+      {
+        "name": "Burst Traffic",
+        "leads_per_minute": 20,
+        "duration_minutes": 5,
+        "expected_success_rate": ">95%",
+        "notes": "Stress test - will trigger rate limiting"
+      }
+    ]
+  },
+  "validation_checklist": [
+    {
+      "check": "Email format validation",
+      "test": "Send malformed email address",
+      "expected": "Workflow stops at validation node, returns 400 error"
+    },
+    {
+      "check": "Missing required fields",
+      "test": "Omit 'company' field",
+      "expected": "Returns clear error message listing missing fields"
+    },
+    {
+      "check": "API timeout handling",
+      "test": "Simulate Clearbit API timeout",
+      "expected": "Workflow continues with partial data, logs warning"
+    },
+    {
+      "check": "Rate limit handling",
+      "test": "Send 100 requests in 1 minute",
+      "expected": "Queue forms, processes at rate-limited pace"
+    },
+    {
+      "check": "Database connection failure",
+      "test": "Stop database server",
+      "expected": "Workflow completes, alerts sent, data queued for retry"
+    },
+    {
+      "check": "Slack notification failure",
+      "test": "Use invalid webhook URL",
+      "expected": "Core workflow completes, error logged, doesn't block"
+    }
+  ]
+}
